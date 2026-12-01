@@ -387,7 +387,7 @@ function handle_single_action()  : void {
 
 		case CLEAR_ROLES_ACTION:
 			if ( ! is_disabled( $user ) ) {
-				wp_die( __( 'Site roles can only be cleared for disabled accounts.', 'hm_disableaccounts' ), WP_Http::BAD_REQUEST );
+				wp_die( esc_html__( 'Site roles can only be cleared for disabled accounts.', 'hm_disableaccounts' ), WP_Http::BAD_REQUEST );
 			}
 
 			$status = clear_site_roles( $user ) > 0 ? 'cleared_roles' : 'cleared_roles_none';
@@ -463,22 +463,24 @@ function handle_bulk_action( string $sendback, string $action, array $user_ids )
 
 			foreach ( $users as $user ) {
 				if ( ! $user || $user->ID === $current_user_id || ! current_user_can( 'edit_user', $user->ID ) || ! is_disabled( $user ) ) {
-					$skipped++;
+					++$skipped;
 					continue;
 				}
 
 				if ( clear_site_roles( $user ) > 0 ) {
-					$cleared++;
+					++$cleared;
 				} else {
-					$skipped++;
+					++$skipped;
 				}
 			}
 
-			return add_query_arg( [
+			$args = [
 				STATUS_KEY => 'cleared_roles_bulk',
 				CLEARED_COUNT_KEY => $cleared,
 				SKIPPED_COUNT_KEY => $skipped,
-			], $sendback );
+			];
+
+			return add_query_arg( $args, $sendback );
 
 		default:
 			// Not our action, pass it through.
