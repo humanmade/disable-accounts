@@ -23,6 +23,12 @@ Disabled accounts have the following effects applied:
 
 All other details of the accounts are preserved, and accounts can be reactivated. This includes per-site roles, so their access can easily be restored if desired. It also includes email addresses (preserving Gravatars), and in some cases, email messages will continue to be sent to their accounts. (Custom email code should check user capabilities before sending any potentially sensitive email.)
 
+### Clearing site roles
+
+For accounts that won't be coming back, disabled users also get an optional **Clear site roles** action, either per user or through the "Clear site roles (disabled users only)" bulk action. It sets their role to none on every site they belong to. Their site memberships are kept, so you can still see where they had access, but their roles would need to be re-added by hand if the account is re-enabled. The bulk action skips anyone who isn't disabled.
+
+Roles are never cleared automatically when an account is disabled.
+
 
 ## Credits
 
