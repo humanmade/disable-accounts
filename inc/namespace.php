@@ -251,6 +251,10 @@ function render_messages() : void {
 			$message = __( 'Site roles cleared.', 'hm_disableaccounts' );
 			break;
 
+		case 'cleared_roles_none':
+			$message = __( 'This user had no site roles to clear.', 'hm_disableaccounts' );
+			break;
+
 		case 'cleared_roles_bulk':
 			$cleared = absint( $_GET[ CLEARED_COUNT_KEY ] ?? 0 );
 			$skipped = absint( $_GET[ SKIPPED_COUNT_KEY ] ?? 0 );
@@ -386,8 +390,7 @@ function handle_single_action()  : void {
 				wp_die( esc_html__( 'Site roles can only be cleared for disabled accounts.', 'hm_disableaccounts' ), WP_Http::BAD_REQUEST );
 			}
 
-			clear_site_roles( $user );
-			$status = 'cleared_roles';
+			$status = clear_site_roles( $user ) > 0 ? 'cleared_roles' : 'cleared_roles_none';
 			break;
 
 		default:
