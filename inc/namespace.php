@@ -16,8 +16,12 @@ const ENABLE_ACTION_BULK = 'hm_disableaccounts_enable_bulk';
 const DISABLED_META_KEY = '_hm_disableaccounts_disabled';
 const PRE_REENABLE_USER_FILTER = 'hm_disableaccounts_pre_reenable_user';
 const REENABLED_USER_ACTION = 'hm_disableaccounts_reenabled_user';
+const CLEAR_ROLES_ACTION = 'hm_disableaccounts_clear_roles';
+const CLEAR_ROLES_ACTION_BULK = 'hm_disableaccounts_clear_roles_bulk';
 const SINGLE_ACTION_NONCE = 'hm_disableaccounts';
 const STATUS_KEY = 'hm_disableaccounts_success';
+const CLEARED_COUNT_KEY = 'hm_disableaccounts_cleared';
+const SKIPPED_COUNT_KEY = 'hm_disableaccounts_skipped';
 
 /**
  * Bootstrap.
@@ -35,6 +39,7 @@ function bootstrap() : void {
 	add_filter( 'ms_user_row_actions', __NAMESPACE__ . '\\register_row_action', 10, 2 );
 	add_action( 'admin_action_' . DISABLE_ACTION, __NAMESPACE__ . '\\handle_single_action' );
 	add_action( 'admin_action_' . ENABLE_ACTION, __NAMESPACE__ . '\\handle_single_action' );
+	add_action( 'admin_action_' . CLEAR_ROLES_ACTION, __NAMESPACE__ . '\\handle_single_action' );
 	add_filter( 'bulk_actions-users-network', __NAMESPACE__ . '\\register_bulk_action' );
 	add_filter( 'handle_network_bulk_actions-users-network', __NAMESPACE__ . '\\handle_bulk_action', 10, 3 );
 	add_filter( 'views_users-network', __NAMESPACE__ . '\\add_status_views' );
@@ -175,6 +180,47 @@ function reenable_user( WP_User $user ) : void {
 }
 
 /**
+ * Get the user objects for each site where the user still has a role.
+ *
+ * @param WP_User $user User to check.
+ * @return WP_User[] The user, scoped to each site they have a role on.
+ */
+function get_sites_with_roles( WP_User $user ) : array {
+	$site_users = [];
+
+	foreach ( get_blogs_of_user( $user->ID, true ) as $site ) {
+		// Scopes ->roles and set_role() to this site without switch_to_blog().
+		$site_user = new WP_User( $user->ID, '', $site->userblog_id );
+
+		if ( ! empty( $site_user->roles ) ) {
+			$site_users[] = $site_user;
+		}
+	}
+
+	return $site_users;
+}
+
+/**
+ * Set a user's role to none on every site they belong to.
+ *
+ * Optional tidy-up for disabled accounts, never run automatically on disable:
+ * disabling already wipes all capabilities. Uses set_role( '' ) rather than
+ * remove_user_from_blog() so site membership stays visible and easy to restore.
+ *
+ * @param WP_User $user User to clear site roles for.
+ * @return int Number of sites where a role was actually cleared.
+ */
+function clear_site_roles( WP_User $user ) : int {
+	$site_users = get_sites_with_roles( $user );
+
+	foreach ( $site_users as $site_user ) {
+		$site_user->set_role( '' );
+	}
+
+	return count( $site_users );
+}
+
+/**
  * Render any status messages.
  *
  * @return void Renders any error messages.
@@ -199,6 +245,33 @@ function render_messages() : void {
 
 		case 'disabled_bulk':
 			$message = __( 'Users disabled.', 'hm_disableaccounts' );
+			break;
+
+		case 'cleared_roles':
+			$message = __( 'Site roles cleared.', 'hm_disableaccounts' );
+			break;
+
+		case 'cleared_roles_none':
+			$message = __( 'This user had no site roles to clear.', 'hm_disableaccounts' );
+			break;
+
+		case 'cleared_roles_bulk':
+			$cleared = absint( $_GET[ CLEARED_COUNT_KEY ] ?? 0 );
+			$skipped = absint( $_GET[ SKIPPED_COUNT_KEY ] ?? 0 );
+
+			$message = sprintf(
+				/* translators: %d: number of users. */
+				_n( 'Site roles cleared for %d user.', 'Site roles cleared for %d users.', $cleared, 'hm_disableaccounts' ),
+				$cleared
+			);
+
+			if ( $skipped > 0 ) {
+				$message .= ' ' . sprintf(
+					/* translators: %d: number of users. */
+					_n( '%d selected user was skipped as they are not disabled or had no site roles.', '%d selected users were skipped as they are not disabled or had no site roles.', $skipped, 'hm_disableaccounts' ),
+					$skipped
+				);
+			}
 			break;
 	}
 
@@ -247,6 +320,21 @@ function register_row_action( array $actions, WP_User $user ) : array {
 		esc_url( $url ),
 		$is_disabled ? __( 'Re-enable', 'hm_disableaccounts' ) : __( 'Disable', 'hm_disableaccounts' )
 	);
+
+	$site_count = $is_disabled ? count( get_sites_with_roles( $user ) ) : 0;
+	if ( $site_count > 0 ) {
+		$args['action'] = urlencode( CLEAR_ROLES_ACTION );
+		$url = add_query_arg( $args, wp_nonce_url( network_admin_url( 'users.php' ), SINGLE_ACTION_NONCE ) );
+		$actions['hm_disableaccounts_clear_roles'] = sprintf(
+			'<a href="%s" class="delete">%s</a>',
+			esc_url( $url ),
+			sprintf(
+				/* translators: %d: number of sites the user still has a role on. */
+				__( 'Clear site roles (%d)', 'hm_disableaccounts' ),
+				$site_count
+			)
+		);
+	}
 
 	return $actions;
 }
@@ -297,6 +385,14 @@ function handle_single_action()  : void {
 			$status = 'enabled';
 			break;
 
+		case CLEAR_ROLES_ACTION:
+			if ( ! is_disabled( $user ) ) {
+				wp_die( esc_html__( 'Site roles can only be cleared for disabled accounts.', 'hm_disableaccounts' ), WP_Http::BAD_REQUEST );
+			}
+
+			$status = clear_site_roles( $user ) > 0 ? 'cleared_roles' : 'cleared_roles_none';
+			break;
+
 		default:
 			wp_die( __( 'Sorry, you are not allowed to access this page.', 'hm_disableaccounts' ), WP_Http::FORBIDDEN );
 	}
@@ -317,6 +413,7 @@ function register_bulk_action( array $actions ) : array {
 	if ( current_user_can( 'manage_network_users' ) ) {
 		$actions[ DISABLE_ACTION_BULK ] = __( 'Disable users', 'hm_disableaccounts' );
 		$actions[ ENABLE_ACTION_BULK ] = __( 'Re-enable users', 'hm_disableaccounts' );
+		$actions[ CLEAR_ROLES_ACTION_BULK ] = __( 'Clear site roles (disabled users only)', 'hm_disableaccounts' );
 	}
 
 	return $actions;
@@ -357,6 +454,33 @@ function handle_bulk_action( string $sendback, string $action, array $user_ids )
 
 			$status = 'enabled_bulk';
 			break;
+
+		case CLEAR_ROLES_ACTION_BULK:
+			// Safe over a mixed selection: anyone not disabled is skipped.
+			$cleared = 0;
+			$skipped = 0;
+			$current_user_id = get_current_user_id();
+
+			foreach ( $users as $user ) {
+				if ( ! $user || $user->ID === $current_user_id || ! current_user_can( 'edit_user', $user->ID ) || ! is_disabled( $user ) ) {
+					++$skipped;
+					continue;
+				}
+
+				if ( clear_site_roles( $user ) > 0 ) {
+					++$cleared;
+				} else {
+					++$skipped;
+				}
+			}
+
+			$args = [
+				STATUS_KEY => 'cleared_roles_bulk',
+				CLEARED_COUNT_KEY => $cleared,
+				SKIPPED_COUNT_KEY => $skipped,
+			];
+
+			return add_query_arg( $args, $sendback );
 
 		default:
 			// Not our action, pass it through.
